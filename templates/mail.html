@@ -1,0 +1,257 @@
+<!doctype html>
+<html>
+<head>
+<title>Mail threads</title>
+<link rel="stylesheet" href="https://cdn.datatables.net/3.1.3/css/dataTables.dataTables.min.css" crossorigin="anonymous">
+<script src="https://cdn.datatables.net/3.1.3/js/dataTables.min.js" crossorigin="anonymous"></script>
+<style>
+  body { font-family: sans-serif; margin: 1em; }
+  a { margin-right: 1em; }
+
+  /* Left sidebar (label tree) + page content. */
+  .layout { display: flex; align-items: flex-start; gap: 1em; }
+  .message { flex: 1; min-width: 0; }
+
+  /* The page's search box replaces DataTables' stock one: hide the
+     wrapper's top row, which in DataTables 3 holds the redundant search
+     plus the page-length select (the page length stays fixed at 100). */
+  #mailTable_wrapper > :first-child { display: none; }
+  .mail-search { display: flex; align-items: center; gap: 0.5em;
+                 margin-bottom: 0.75em; }
+  .mail-search input { flex: 1; font-size: 1.2em; padding: 0.55em 0.75em;
+                       border: 1px solid #ccc; border-radius: 4px; }
+  .mail-search button { font-size: 1.1em; line-height: 1;
+                        border: 1px solid #ccc; background: #fff;
+                        border-radius: 4px; padding: 0.5em 0.8em;
+                        cursor: pointer; }
+
+  .label { color: #555; font-size: 0.8em; margin-right: 0.5em; }
+  .label.important { color: #1a73e8; }
+  /* The gray message count after the sender: how many messages are in
+     the thread (shown only when the thread is a conversation, i.e. has
+     more than one message). */
+  .thread-count { color: #888; font-size: 0.8em; margin-left: 0.5em; }
+
+  /* DataTables generates a header row even when the table has no thead;
+     hide it entirely (labels and sort icons included). */
+  #mailTable thead { display: none; }
+
+  /* The whole row navigates to the thread's messages; the subject is
+     plain text. */
+  #mailTable tbody tr { cursor: pointer; }
+</style>
+</head>
+<body>
+  {% set active = "Mail" %}
+  {% include "header_nav.html" %}
+  <div class="layout">
+    {% include "label_tree.html" %}
+    <div class="message">
+      <h1>Mail threads</h1>
+      <p><code>{{ path }}</code> (<span id="mail-count">{{ total }}</span> threads{% if indexed %}, indexed {{ indexed }}{% endif %})</p>
+      <p class="mail-search">
+        <input type="text" id="mailSearch"
+               placeholder="Search threads (label:apaaco, before:2016/1/1, after:2020/6/1)">
+        <button id="mailSearchClear" type="button" title="Clear search" hidden>&times;</button>
+      </p>
+      <table id="mailTable" class="display" style="width:100%">
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  // COLUMNS mirrors MAIL_COLUMNS in app.py; the API's data rows are keyed
+  // by these names (display text, formatted server-side), plus the row's
+  // thread id that clicking the row navigates to, its labels (shown before
+  // the subject in the subject cell) and its message count (shown after
+  // the sender, when the thread is a conversation).
+  const COLUMNS = {{ columns | tojson }};
+
+  // The has_attach column's cell is the server's paperclip (or empty)
+  // text; give it a fixed narrow width so the date column starts at a
+  // stable position whether or not a row carries the icon.
+
+  // The search box is the page's only filter (the stock DataTables one is
+  // hidden): its contents are posted as search[value] and /api/mail parses
+  // them — label:NAME tokens are exact label filters (labels with spaces
+  // are double-quoted, label:"new pt form"), before:/after: tokens bound
+  // the thread's date (its most recent message's) to a day, and
+  // everything else is a literal substring match on the thread's subject
+  // (its oldest message's, Re:/Fwd: prefixes stripped), sender and labels.
+  // The box showing the filter (plus the highlighted sidebar label) is the
+  // filter indicator.
+  const searchBox = document.getElementById('mailSearch');
+  const clearBtn = document.getElementById('mailSearchClear');
+  const labelsEl = document.querySelector('.labels');
+  searchBox.value = {{ search | tojson }}; // a /mail?search=... link
+
+  // Mirror of /api/mail's parsing: whitespace separates tokens, except
+  // inside a label: token's double quotes (label:"new pt form"), which
+  // are unwrapped; label tokens carry the label after the prefix.
+  function tokenize(value) {
+    const out = [];
+    let i = 0;
+    while (i < value.length) {
+      const c = value[i];
+      if (/\s/.test(c)) { i++; continue; }
+      let j = i;
+      while (j < value.length && !/\s/.test(value[j])) j++;
+      const raw = value.slice(i, j);
+      if (raw.startsWith('label:') && raw.slice(6).startsWith('"')) {
+        const close = value.indexOf('"', j);
+        if (close === -1) { out.push('label:' + raw.slice(7)); break; }
+        out.push('label:' + value.slice(i + 7, close));
+        i = close + 1;
+      } else {
+        out.push(raw);
+        i = j;
+      }
+    }
+    return out;
+  }
+
+  const table = new DataTable('#mailTable', {
+    serverSide: true,
+    processing: true, // Shows a "Loading..." indicator
+    pageLength: 100,
+    order: [[COLUMNS.indexOf('date'), 'desc']], // newest activity first
+    columns: COLUMNS.map((name) => ({ data: name, name })),
+    // Clicking anywhere in the row opens the /mail/threads/<id> page with
+    // the thread's messages. Thread ids are message-ids (full of <, >, +
+    // and =), so they must be percent-encoded in the URL.
+    createdRow: (row, data) => row.addEventListener(
+      'click', () => { window.location.href = `/mail/threads/${encodeURIComponent(data.id)}`; }
+    ),
+    columnDefs: [{
+      // The sender column is a fixed width so the subject column starts at
+      // a stable position down the table. A thread with more than one
+      // message appends its message count as a gray number after the
+      // sender (single-message threads show the bare sender text).
+      targets: COLUMNS.indexOf('sender'),
+      width: '280px',
+      render: function(text, type, full) {
+        if (type === 'sort' || type === 'filter' || full.count <= 1)
+          return text;
+        const cell = document.createElement('span');
+        const s = document.createElement('span');
+        s.textContent = text;
+        cell.appendChild(s);
+        const c = document.createElement('span');
+        c.className = 'thread-count';
+        c.textContent = String(full.count);
+        c.title = full.count + ' messages in this thread';
+        cell.appendChild(c);
+        return cell.outerHTML;
+      }
+    }, {
+      // Subject cell shows the thread's labels (muted, small type; the
+      // "important" label renders as a blue chevron), then the subject
+      // text; a blank subject shows as '(no subject)'. DataTables inserts
+      // HTML; building the spans via the DOM keeps the chips escaped.
+      // Labels the search filters by are omitted: they show in the search
+      // box (and highlighted in the sidebar) instead of being repeated in
+      // every row.
+      targets: COLUMNS.indexOf('subject'),
+      render: function(text, type, full) {
+        if (type === 'sort' || type === 'filter') return text;
+        const filtered = new Set(tokenize(searchBox.value)
+          .filter((t) => t.startsWith('label:'))
+          .map((t) => t.slice(6).toLowerCase()));
+        const cell = document.createElement('span');
+        (full.label || []).forEach((lbl) => {
+          if (filtered.has(lbl.toLowerCase())) return;
+          const s = document.createElement('span');
+          s.className = lbl === 'important' ? 'label important' : 'label';
+          s.textContent = lbl === 'important' ? '\u276f' : lbl;
+          cell.appendChild(s);
+        });
+        const subject = document.createElement('span');
+        subject.textContent = text || '(no subject)';
+        cell.appendChild(subject);
+        return cell.outerHTML;
+      }
+    }, {
+      // The attachment paperclip: a fixed-width column just before date
+      // (the server sends the emoji as the cell text).
+      targets: COLUMNS.indexOf('has_attach'),
+      width: '26px'
+    }],
+    draw: () => {
+      // Keep the count line in step: total threads when the search box is
+      // empty, matched of total while it has a search in it — and
+      // highlight the sidebar labels the current search filters by.
+      const count = document.getElementById('mail-count');
+      const s = table.search();
+      count.textContent = s
+        ? `${table.recordsFiltered()} of ${table.recordsTotal()}`
+        : String(table.recordsTotal());
+      if (labelsEl) {
+        const active = new Set(tokenize(s)
+          .filter((t) => t.startsWith('label:'))
+          .map((t) => t.slice(6).toLowerCase()));
+        labelsEl.querySelectorAll('li').forEach((li) => {
+          const a = li.querySelector('a.label-link');
+          li.classList.toggle('active', !!a && active.has(a.dataset.label));
+        });
+      }
+    },
+    ajax: {
+      url: '/api/mail',
+      type: 'GET',
+    },
+  });
+
+  // Set the box + URL, then redraw (resets to the first page).
+  function applySearch(value) {
+    searchBox.value = value;
+    clearBtn.hidden = !value;
+    history.replaceState(null, '',
+      value ? `/mail?search=${encodeURIComponent(value)}` : '/mail');
+    table.search(value).draw();
+  }
+
+  // Debounced: typing re-filters server-side as the user goes.
+  let debounce;
+  searchBox.addEventListener('input', () => {
+    clearBtn.hidden = !searchBox.value;
+    clearTimeout(debounce);
+    debounce = setTimeout(() => applySearch(searchBox.value), 250);
+  });
+
+  clearBtn.addEventListener('click', () => { applySearch(''); searchBox.focus(); });
+
+  // Label tree: clicking a label adds its label: token to the search box
+  // (keeping any free text typed there); clicking it again removes the
+  // token. The links are plain <a href>s, so on the detail pages — which
+  // have no script to intercept them — they just navigate to the
+  // filtered list.
+  if (labelsEl) {
+    labelsEl.addEventListener('click', (e) => {
+      const a = e.target.closest('a.label-link');
+      if (!a) return;
+      e.preventDefault();
+      const lbl = a.dataset.label;
+      const want = `label:${lbl}`;
+      const tokens = tokenize(searchBox.value);
+      const text = tokens.filter((t) => !t.startsWith('label:'));
+      const labelTokens = tokens.filter((t) => t.startsWith('label:'));
+      const at = labelTokens.indexOf(want);
+      if (at === -1) labelTokens.push(want);
+      else labelTokens.splice(at, 1);
+      // Re-quote labels with spaces so the round-trip keeps them together.
+      const requote = (t) => t.startsWith('label:') && t.slice(6).includes(' ')
+        ? `label:"${t.slice(6)}"` : t;
+      applySearch([...text, ...labelTokens.map(requote)].join(' '));
+    });
+  }
+
+  // A /mail?search=... link (the label tree on a detail page) lands here
+  // prefilled; the table's initial draw already ran unfiltered, so only
+  // re-draw when there is a filter to apply.
+  if (searchBox.value) applySearch(searchBox.value);
+});
+</script>
+</body>
+</html>
