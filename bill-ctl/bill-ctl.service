@@ -1,0 +1,42 @@
+[Unit]
+Description=bill-ctl: restart/status control socket for bill-app and chrome-remote
+Documentation=file:///srv/code/bill/bill-ctl/README.md
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 /opt/bill-ctl/bill-ctl.py
+Environment=BILL_CTL_GROUP=a
+RuntimeDirectory=bill-ctl
+RuntimeDirectoryMode=0750
+User=root
+Group=a
+Restart=on-failure
+RestartSec=2
+
+# The daemon is root, but its only job is to read one line from a local
+# unix socket and run systemctl on two hard-coded units. Everything else
+# is locked down; the code it runs is root-owned (/opt/bill-ctl) so user
+# a, who can write the repo copy, cannot alter what root executes.
+# User=root + Group=a also make systemd create the RuntimeDirectory as
+# root:a; the process's primary group is a, so the socket it binds
+# inherits group a without the (capability-less) daemon chowning anything.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

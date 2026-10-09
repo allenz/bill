@@ -1,0 +1,166 @@
+<!doctype html>
+<html>
+<head>
+<title>Mail thread: {{ subject }}</title>
+<style>
+  body { font-family: sans-serif; margin: 1em; }
+  a { margin-right: 1em; }
+
+  /* Left sidebar (label tree) + page content. */
+  .layout { display: flex; align-items: flex-start; gap: 1em; }
+  .message { flex: 1; min-width: 0; }
+
+  h1 small { font-size: 0.5em; color: #777; font-weight: normal; }
+
+  /* The thread's labels apply at the thread level: shown once, under the
+     heading (not per message). Each chip links to the /mail list filtered
+     by that label, like the sidebar label tree. */
+  .thread-labels { margin: 0.2em 0 0.6em; }
+
+  /* The thread's messages, oldest first: one item each, its meta line
+     (date/time, sender, size) always shown; below it the attachments
+     and body while the item is expanded. Clicking the meta line
+     collapses the item to sender, date/time and one line of the body
+     (every whitespace run a single space, overflowing with an ellipsis);
+     the arrow flips to show which way the click goes. The subject is not
+     its own line: the meta line's hover popup carries it (as plain
+     text; the thread view is the only message view) alongside the
+     recipient name(s)/address(es). Expanded, the sender shows in full
+     (name and address); collapsed, the bare display name. */
+  ul.thread { list-style: none; margin: 0; padding: 0; }
+  ul.thread li.msg { padding: 0.45em 0; border-bottom: 1px solid #eee; }
+  .msg-meta { position: relative; cursor: pointer; }
+  .msg-meta:hover .meta-text { color: #1a73e8; }
+  .msg-arrow { color: #999; margin-right: 0.4em; }
+  li.msg.collapsed .sender-full { display: none; }
+  li.msg:not(.collapsed) .sender-short { display: none; }
+  .msg-body { font-size: 1.05em; white-space: pre-wrap; word-wrap: break-word;
+              background: #fafafa; padding: 0.5em 0.75em; margin: 0.35em 0 0 1.5em;
+              border: 1px solid #e5e5e5; border-radius: 4px; }
+  /* The message's HTML body, when it has one: the email's own HTML in a
+     sandboxed iframe (no scripts, no forms, no popups) that the page's
+     script sizes to its content; its cid: images point at
+     /mail/<key>/cid/<idx>. The plain text stays a click away under
+     'plain text'. */
+  .msg-html { width: calc(100% - 1.5em); margin: 0.35em 0 0 1.5em; border: 1px solid #e5e5e5;
+              border-radius: 4px; background: #fff; height: 80px; }
+  .msg-plaintext { margin: 0.2em 0 0 1.5em; font-size: 0.9em; }
+  .msg-plaintext summary { cursor: pointer; color: #777; }
+  /* The collapsed view's one line of body: a single line, the overflow
+     clipped with an ellipsis (nowrap + hidden + text-overflow on the
+     block, whose width the li bounds). */
+  .msg-firstline { color: #555; margin: 0.15em 0 0 1.5em;
+                   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .msg-attach { margin: 0.35em 0 0 1.5em; font-size: 0.9em; }
+  .msg-attach ul { list-style: none; margin: 0.15em 0 0; padding: 0; }
+  .msg-attach li { margin: 0.15em 0; }
+  .att-info { color: #777; font-size: 0.85em; margin-left: 0.5em; }
+  /* The subject and recipients, popped up on the meta line's hover: not
+     part of the message's lines, so they float over whatever is below;
+     the white background keeps the popup legible. It is a child of the
+     meta line, so it stays up while the mouse is over it. */
+  .recipients { display: none; position: absolute; left: 1.5em; top: 100%;
+                z-index: 10; background: #fff; border: 1px solid #ccc;
+                border-radius: 4px; padding: 0.4em 0.6em; margin-top: 0.2em;
+                font-size: 0.85em; color: #333; max-width: 30em;
+                box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15); }
+  .msg-meta:hover .recipients { display: block; }
+  li.msg.collapsed .msg-body, li.msg.collapsed .msg-attach,
+  li.msg.collapsed .msg-html, li.msg.collapsed .msg-plaintext { display: none; }
+  li.msg:not(.collapsed) .msg-firstline { display: none; }
+  .thread-meta { color: #777; font-size: 0.85em; }
+  .label { color: #555; font-size: 0.8em; margin-right: 0.5em; }
+  .label.important { color: #1a73e8; }
+</style>
+</head>
+<body>
+  {% set active = "Mail" %}
+  {% include "header_nav.html" %}
+  <div class="layout">
+    {% include "label_tree.html" %}
+    <div class="message">
+      <p><a href="/mail" onclick="if (history.length > 1) { history.back(); return false; }">&larr; Back to mail</a></p>
+      <h1>{{ subject }} <small>({{ count }} message{{ 's' if count != 1 }})</small></h1>
+      {% if thread_label %}
+      <div class="thread-labels">
+        {% for lbl in thread_label %}
+        {% set tok = 'label:"' ~ lbl ~ '"' if ' ' in lbl else 'label:' ~ lbl %}
+        <a class="{{ 'label important' if lbl == 'important' else 'label' }}"
+           href="/mail?search={{ tok | urlencode }}">{% if lbl == 'important' %}&#8250;{% else %}{{ lbl.split('/')[-1] }}{% endif %}</a>
+        {% endfor %}
+      </div>
+      {% endif %}
+      <ul class="thread">
+        {% for m in messages %}
+        <li class="msg">
+          <div class="msg-meta">
+            <span class="msg-arrow">&#9662;</span><span class="meta-text">{% if m.date %}{{ m.date }} &middot; {% endif %}<span class="sender-full">{% if m.sender_full %}{{ m.sender_full }}{% else %}{{ m.sender }}{% endif %}</span><span class="sender-short">{% if m.sender_full %}{{ m.sender }}{% endif %}</span> &middot; {{ m.size }}</span>
+            <div class="recipients">
+              <b>{{ m.subject }}</b>
+              {% if m.recipient %}<br>To: {{ m.recipient }}{% endif %}
+              {% if m.cc %}<br>Cc: {{ m.cc }}{% endif %}
+            </div>
+          </div>
+          {% if m.body_html %}
+          <iframe class="msg-html" title="HTML message body"
+                  sandbox="allow-same-origin" src="/mail/{{ m.key }}/html"></iframe>
+          {% if m.body %}
+          <details class="msg-plaintext"><summary>plain text</summary>
+          <pre class="msg-body">{{ m.body }}</pre>
+          </details>
+          {% endif %}
+          {% else %}
+          <pre class="msg-body">{{ m.body }}</pre>
+          {% endif %}
+          {% if m.attachments %}
+          <div class="msg-attach">
+            <strong>Attachments ({{ m.attachments | length }})</strong>
+            <ul>
+              {% for a in m.attachments %}
+              <li>
+                <a href="{{ url_for('mail_attachment', key=m.key, idx=loop.index0) }}">
+                  {{ a.name }}</a>
+                {% if a.raw_link %}
+                <a href="{{ url_for('mail_attachment', key=m.key, idx=loop.index0) }}?raw=1">original file</a>
+                {% endif %}
+                <span class="att-info">{{ a.type }}, {{ a.size }}</span>
+              </li>
+              {% endfor %}
+            </ul>
+          </div>
+          {% endif %}
+          <div class="msg-firstline">{{ m.first }}</div>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+
+<script>
+// Clicking a message's meta line collapses it to sender, date/time and
+// the message's first line (and back).
+document.querySelectorAll('li.msg').forEach((li) => {
+  li.querySelector('.msg-meta').addEventListener('click', () => {
+    li.classList.toggle('collapsed');
+    li.querySelector('.msg-arrow').textContent =
+      li.classList.contains('collapsed') ? '\u25b8' : '\u25be';
+  });
+});
+// The HTML bodies' iframes size themselves to their content (the
+// same-origin allowance in the sandbox is what lets the page read it):
+// on load, set the frame's height to its document's; a very tall body
+// is capped, the frame scrolling internally.
+document.querySelectorAll('iframe.msg-html').forEach((f) => {
+  const fit = () => {
+    try {
+      const doc = f.contentDocument;
+      if (doc && doc.body)
+        f.style.height = Math.min(doc.body.scrollHeight, 4096) + 'px';
+    } catch (e) { /* leave the fallback height if it can't be read */ }
+  };
+  f.addEventListener('load', fit);
+  fit();
+});
+</script>
+</body>
+</html>
