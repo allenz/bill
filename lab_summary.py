@@ -146,6 +146,20 @@ Tokens are emitted in this fixed order and joined with `, `.
     `ASSESSMENT`) section. `CT {label} nl` when the impression has no findings,
     else the finding sentences eg `CT chest: Multiple pulmonary nodules
     up to 6.3 mm. Recommend a repeat low-dose CT chest in 6 months`.
+9f. **X-ray / CR plain films**. An `x-ray` / `cr -` order (the `cr -`
+    prefix is computed radiography, the same modality). A chest exam
+    reports as `CXR`, the other regions as `Xray {label}` with the
+    label the first order-name word that is not a view-count / side /
+    position tag (a `lumbosacral` region reports as `lumbar`). The
+    report's `IMPRESSION` (or `CONCLUSION` /
+    `ASSESSMENT`) section. `CXR nl` / `Xray {label} nl` when the
+    impression has no findings (a `Recommend ...` / `suggest
+    correlation with an MRI` advice line is not a finding), else the
+    finding sentences eg `Xray lumbar: Lumbar spondylosis with mildly
+    decreased disc height at L5-S1 level`. (`cardiovascular report` --
+    a PDF image, no report notes -- and `breast us core needle biopsy`
+    -- a US procedure, not a diagnostic region -- are deliberately
+    untracked.)
 10. **CBC**. Normal: omit. Abnormal: eg `RBC {val}({bound})`.
 10a. **MCV**. Normal: omit. Abnormal: `MCV {val}({bound})`.
 10b. **WBC / Hb / Plt (same CBC rows)**. Normal: omit.
@@ -393,6 +407,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from summary_ct import ct_label, ct_token, ct_findings
 from summary_us import us_label, us_token, us_findings
+from summary_xray import xray_label, xray_findings, xray_token
 
 _PLT_ITEMS = frozenset({"platelet count", "platelets"})
 
@@ -3879,14 +3894,16 @@ def _lab_tokens(labs, keywords=None):
     # the newest bone-density row whose report names a T-score (rule
     # 9d) or None;
     # the newest row per CT region label's report notes (rule 9e);
+    # the newest row per x-ray region label's report notes (rule 9f);
     # `first` is the newest row that contributes to the summary (a row
-    # with result items, or a CAC / mammo / BMD / US / CT row with
-    # report notes).
+    # with result items, or a CAC / mammo / BMD / US / CT / x-ray row
+    # with report notes).
     ct_notes = None
     mammo_notes = None
     bmd_notes = None
     us_notes = {}
     ct_scan_notes = {}
+    xray_notes = {}
     first = None
     for row in labs:
         # the interface's `$` separator (kept in row and item names, the
@@ -3942,6 +3959,20 @@ def _lab_tokens(labs, keywords=None):
                         if first is None:
                             first = row
             continue
+        if re.match(r"^(?:x-?ray|cr)[\s\-]+", name):
+            # `cardiovascular report` (a type-0 PDF image, no report
+            # notes) and `breast us core needle biopsy` (a US
+            # procedure) deliberately match no family (rule 9f)
+            notes = _imaging_notes(row.get("result"))
+            if notes:
+                label = xray_label(name)
+                if label not in xray_notes:
+                    # skip a report without an `IMPRESSION` section
+                    if xray_findings(notes)[1]:
+                        xray_notes[label] = notes
+                        if first is None:
+                            first = row
+            continue
         items = _parse_items(row.get("result"))
         if items is not None:
             rows.append((row, items))
@@ -3949,7 +3980,7 @@ def _lab_tokens(labs, keywords=None):
                 first = row
     if (not rows and ct_notes is None and mammo_notes is None
             and bmd_notes is None and not us_notes
-            and not ct_scan_notes):
+            and not ct_scan_notes and not xray_notes):
         return [], ""
 
     # The newest (first) row per category.
@@ -4086,6 +4117,20 @@ def _lab_tokens(labs, keywords=None):
         for label in ct_scan_notes:
             if label not in ct_label_order:
                 add(ct_token(ct_scan_notes[label], label))
+    if xray_notes:
+        # rule 9f: the x-ray token follows the CT-region token, before
+        # the CBC (rule 10)
+        xray_label_order = (
+            "CXR", "cervical", "thoracic", "lumbar", "shoulder", "hip",
+            "knee", "ankle", "foot", "hand", "wrist", "elbow", "humerus",
+            "femur", "ribs", "sacrum", "orbits", "toe", "finger", "tibia",
+        )
+        for label in xray_label_order:
+            if label in xray_notes:
+                add(xray_token(xray_notes[label], label))
+        for label in xray_notes:
+            if label not in xray_label_order:
+                add(xray_token(xray_notes[label], label))
     if "cbc" in latest:
         add(_named_item_token(latest["cbc"], ["red blood cell count", "rbc"], "RBC", _round1))
         add(_cbc_mcv_token(latest["cbc"]))

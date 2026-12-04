@@ -3071,6 +3071,39 @@ Electronically Signed by: Trinh, Angela
 """
 
 
+def xray(notes, name="X-RAY CHEST 2 VIEWS", **kw):
+    """An x-ray row: the result JSON is a one-entry array whose
+    `notes` field is the radiology report (rule 9f)."""
+    return row(name, json.dumps([{"notes": notes}]), **kw)
+
+
+def xray_report(impression, head="IMPRESSION:"):
+    """An x-ray report: the exam's standard sections, the
+    `IMPRESSION` (or `CONCLUSION` / `ASSESSMENT`), the signed-by /
+    `Authored By` / letter tail (rule 9f)."""
+    return f"""Exam # 44S276666 - November 9 2026 - CHEST 2 VIEWS -
+Exam Performed at SimonMed Northern CA San Mateo
+
+INDICATION:  Cough.
+
+TECHNIQUE:  CHEST 2 VIEWS
+
+COMPARISON:  None Available
+
+FINDINGS:
+
+{head}
+
+{impression}
+Electronically Signed 11/09/2026 16:05:19; Authored By Trinh, Angela
+ELECTRONICALLY SIGNED BY : Provider (Trinh, Angela) on
+
+Thank you for your kind referral. If you need further assistance, please contact our Radiologist Hotline at 855-RAD-TALK or 855-723-8255.
+----------------------------------------------------------------------
+Electronically Signed by: Trinh, Angela
+"""
+
+
 def test_ct():
     # an unremarkable exam is normal (22353's report; the yellow
     # notes' `CT chest nl`)
@@ -3360,6 +3393,130 @@ def test_ct_order_and_date():
     # a CT row with no result is ignored, like the other imaging rows
     assert build_lab_summary([
         row("CT HEAD W/O CONTRAST", result_date="2026-11-07"),
+    ]) == ""
+
+
+# ----------------------------------------------------------------------
+# X-RAY (plain films)
+# ----------------------------------------------------------------------
+
+def test_xray():
+    # an unremarkable exam is normal (20862's report; the yellow
+    # notes' `CXR nml`)
+    assert build_lab_summary([
+        xray(xray_report("No apparent acute abnormality."))
+    ]) == "11/2026- CXR nl"
+    # the `suggest correlation with an MRI` advice line is not a
+    # finding (21570's report; the yellow notes' `X-ray Lumbar nl`)
+    assert build_lab_summary([
+        xray(xray_report(
+            "No apparent acute abnormality.\n"
+            "If radicular symptoms are present, suggest correlation "
+            "with an MRI examination."),
+           name="X-Ray LUMBAR SPINE 1 VIEW")
+    ]) == "11/2026- Xray lumbar nl"
+    # the region label is shortened from the order name (a
+    # lumbosacral order's label is `lumbar`, the yellow notes' shorthand)
+    assert build_lab_summary([
+        xray(xray_report("No apparent acute abnormality."),
+           name="X-Ray LUMBOSACRAL SPINE 2-3 VIEWS")
+    ]) == "11/2026- Xray lumbar nl"
+    # the `cr -` prefix (computed radiography) labels like its `x-ray`
+    # equivalent, the view-count / side tags dropped
+    assert build_lab_summary([
+        xray(xray_report("No apparent acute abnormality."),
+           name="CR - ANKLE MIN 3 VIEWS (LEFT)")
+    ]) == "11/2026- Xray ankle nl"
+    # the finding sentences are reported, the negative / advice ones
+    # are not (18105's report)
+    assert build_lab_summary([
+        xray(xray_report(
+            "No acute osseous abnormality.\n"
+            "Lumbar spondylosis with mildly decreased disc height at "
+            "L5-S1 level."),
+           name="X-Ray LUMBOSACRAL SPINE 2-3 VIEWS")
+    ]) == ("11/2026- Xray lumbar: Lumbar spondylosis with mildly "
+           "decreased disc height at L5-S1 level")
+    # the `Recommend follow-up ...` line is advice, not a finding
+    # (19497's report)
+    assert build_lab_summary([
+        xray(xray_report(
+            "Left basilar infiltrate concerning for pneumonia. "
+            "Recommend follow-up x-ray in 2 weeks to ensure "
+            "resolution."))
+    ]) == ("11/2026- CXR: Left basilar infiltrate concerning for "
+           "pneumonia")
+    # an abnormal chest exam (22396's report): the findings, not the
+    # `Recommend CT chest` advice line
+    assert build_lab_summary([
+        xray(xray_report(
+            "Moderate left pleural effusion with adjacent atelectasis. "
+            "Superimposed pneumonia cannot be excluded.\n"
+            "There is a focal 2.5 cm density in the left upper lobe, "
+            "which likely reflects a mass. Recommend CT chest for "
+            "further evaluation."))
+    ]) == ("11/2026- CXR: Moderate left pleural effusion with adjacent "
+           "atelectasis. Superimposed pneumonia cannot be excluded. "
+           "There is a focal 2.5 cm density in the left upper lobe, "
+           "which likely reflects a mass")
+    # a `No ...` sentence that names a finding word stays a finding
+    assert build_lab_summary([
+        xray(xray_report("No other significant findings.\n"
+                         "A 2.5 cm nodule measuring up in the right "
+                         "lung is stable."),
+           name="X-Ray THORACIC SPINE 2 VIEWS")
+    ]) == ("11/2026- Xray thoracic: A 2.5 cm nodule measuring up in "
+           "the right lung is stable")
+    # a report without an `IMPRESSION` section (or with no usable
+    # impression sentence) produces nothing
+    assert build_lab_summary([
+        xray("FINDINGS:\n\nThe lungs are clear.")
+    ]) == ""
+    assert build_lab_summary([
+        xray(xray_report("Electronically signed by someone"))
+    ]) == ""
+
+
+def test_xray_order_and_date():
+    # the x-ray token follows the CT-region token (rule 9f, after the
+    # CT of rule 9e and before the CBC of rule 10)
+    assert build_lab_summary([
+        ct(ct_report("Unremarkable CT of the chest.")),
+        xray(xray_report("No apparent acute abnormality.")),
+        cbc_quest(),
+    ]) == ("11/2026- CT chest nl, CXR nl, RBC 5.4+(5.1)")
+    # per label the newest row wins: an older abnormal chest x-ray
+    # must not override a newer normal one
+    assert build_lab_summary([
+        xray(xray_report("No apparent acute abnormality."),
+             result_date="2026-11-07"),
+        xray(xray_report("Left basilar infiltrate concerning for "
+                         "pneumonia."),
+             result_date="2026-10-01"),
+    ]) == "11/2026- CXR nl"
+    # a chest row and a spine row report both regions, chest first
+    assert build_lab_summary([
+        xray(xray_report("No acute osseous abnormality.\n"
+                         "Lumbar spondylosis with mildly decreased "
+                         "disc height at L5-S1 level."),
+             name="X-Ray LUMBOSACRAL SPINE 2-3 VIEWS",
+             result_date="2026-11-05"),
+        xray(xray_report("No apparent acute abnormality."),
+             result_date="2026-11-07"),
+    ]) == ("11/2026- CXR nl, Xray lumbar: Lumbar spondylosis with "
+           "mildly decreased disc height at L5-S1 level")
+    # a report without a usable `IMPRESSION` does not stand in for
+    # the region's newest result, like a pending one
+    assert build_lab_summary([
+        xray("FINDINGS:\n\nThe lungs are clear.",
+             result_date="2026-11-07"),
+        xray(xray_report("1. Multiple pulmonary nodules up to 6 mm."),
+             result_date="2026-10-01"),
+    ]) == ("10/2026- CXR: Multiple pulmonary nodules up to 6 mm")
+    # an x-ray row with no result is ignored, like the other imaging
+    # rows
+    assert build_lab_summary([
+        row("X-RAY CHEST 2 VIEWS", result_date="2026-11-07"),
     ]) == ""
 
 
