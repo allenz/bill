@@ -709,10 +709,17 @@ class Client:
                    unreviewed_only: bool = False) -> list[dict]:
     """'By Patient (All)' reports (or 'By Patient (Unreviewed)' with
     unreviewed_only=True) for one patient, all pages merged into one list of
-    labResults dicts (see patient_labs_json)."""
+    labResults dicts (see patient_labs_json).
+
+    unreviewed_only bypasses the response cache (refresh=True): the screen's
+    report set changes through the day as results post, and a cached early
+    response would otherwise pin the stale set for every later sync that day
+    (the unreviewed sync's key only turns over with the dates)."""
     reports, page = [], 1
     while True:
-      data = json.loads(self.patient_labs_json(mrn, from_date, to_date, page, unreviewed_only))
+      data = json.loads(self.patient_labs_json(mrn, from_date, to_date, page,
+                                               unreviewed_only,
+                                               refresh=unreviewed_only))
       if data.get('status') != 'success':
         raise ValueError(data)
       reports.extend(data['labResults'])

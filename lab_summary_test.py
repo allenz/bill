@@ -3104,6 +3104,82 @@ Electronically Signed by: Trinh, Angela
 """
 
 
+def echo(notes, name="ECHO ECHOCARDIOGRAM", **kw):
+    """An echo row: the result JSON is a one-entry array whose
+    `notes` field is the echocardiogram report (rule 9g)."""
+    return row(name, json.dumps([{"notes": notes}]), **kw)
+
+
+def echo_report(conclusions, findings=None):
+    """An echo report: a measurement page, the `FINDINGS` section,
+    the condensed `CONCLUSIONS` list, and the Studycast sign-off
+    footer (the multi-page report's page furniture interleaves the
+    sections) (rule 9g)."""
+    findings = findings if findings is not None else conclusions
+    return f"""Exam # 52536013 - October 2 2026 - ECHOCARDIOGRAM WITH AND WITHOUT DOPPLER TTE -
+Exam Performed at SimonMed Northern CA South San Francisco
+
+MEASUREMENTS
+EF(Simp BP)           62 % (54-74)
+
+Findings:
+
+{findings}
+
+Conclusions:
+TEST PT 2026-10-02   Page 2 of 3
+www.studycast.com
+SimonMed Imaging
+____________________________________________________________________
+Transthoracic Echocardiogram Study Report
+____________________________________________________________________
+
+{conclusions}
+Approved By: Marcus Cox, MD
+Approved at: October 3, 2026 07:12 PM EDT
+Electronically Signed on Studycast
+ELECTRONICALLY SIGNED BY : Provider (COX, MARCUS) on
+
+Thank you for your kind referral. If you need further assistance, please contact our Radiologist Hotline at 855-RAD-TALK or 855-723-8255.
+----------------------------------------------------------------------
+Electronically Signed by: COX, MARCUS
+"""
+
+
+def mri(notes, name="MRI LUMBAR SPINE W/O CONTRAST", **kw):
+    """An MRI row: the result JSON is a one-entry array whose
+    `notes` field is the radiology report (rule 9h)."""
+    return row(name, json.dumps([{"notes": notes}]), **kw)
+
+
+def mri_report(impression, head="IMPRESSION:"):
+    """An MRI report: the exam's standard sections, the
+    `IMPRESSION` (or `CONCLUSION` / `ASSESSMENT`), and the
+    signed-by / letter tail (rule 9h)."""
+    return f"""Exam # 5598850 - November 25 2026 - LUMBAR SPINE WITHOUT CONTRAST -
+Exam Performed at SimonMed Northern CA South San Francisco
+
+INDICATION: Back pain
+
+COMPARISON:  MRI March 27, 2025
+
+TECHNIQUE:  Sagittal and axial T1 and T2-weighted images and sagittal STIR images were obtained of the lumbar spine.
+
+FINDINGS:
+
+{head}
+
+{impression}
+Ashwin Prabhu, M.D.
+Fellowship trained in Neuroradiology and Musculoskeletal Radiology
+ELECTRONICALLY SIGNED BY : Provider (Prabhu, Ashwin) on
+
+Thank you for your kind referral. If you need further assistance, please contact our Radiologist Hotline at 855-RAD-TALK or 855-723-8255.
+----------------------------------------------------------------------
+Electronically Signed by: Prabhu, Ashwin
+"""
+
+
 def test_ct():
     # an unremarkable exam is normal (22353's report; the yellow
     # notes' `CT chest nl`)
@@ -3517,6 +3593,225 @@ def test_xray_order_and_date():
     # rows
     assert build_lab_summary([
         row("X-RAY CHEST 2 VIEWS", result_date="2026-11-07"),
+    ]) == ""
+
+
+# ----------------------------------------------------------------------
+# ECHO (echocardiogram)
+# ----------------------------------------------------------------------
+
+def test_echo():
+    # an unremarkable study is normal (18811's report; the yellow
+    # notes' `Echo nml`): the normal cavity / wall / motion / filling
+    # statements, a `trace` regurgitation, a normal EF (visual at or
+    # above 55), and the `Unable to assess ...` / measurement lines
+    # are not findings
+    assert build_lab_summary([
+        echo(echo_report(
+            "Left ventricle cavity is normal in size.\n"
+            "Normal left ventricular wall thickness.\n"
+            "Normal global wall motion.\n"
+            "Visual EF is 60-65%.\n"
+            "Normal diastolic filling pattern.\n"
+            "Structurally normal mitral valve.\n"
+            "Trace mitral regurgitation.\n"
+            "Structurally normal tricuspid valve.\n"
+            "Trace tricuspid regurgitation.\n"
+            "Unable to assess RVSP due to inadequate TR jet."))
+    ]) == "11/2026- Echo nl"
+    # a normal EF is not reported with the abnormal statements
+    # (14792's report; the yellow notes' `Echo EF nml, Grade I
+    # (impaired) diastolic dysfunction. Mild Mitral regurgitation`)
+    assert build_lab_summary([
+        echo(echo_report(
+            "Left ventricle cavity is normal in size.\n"
+            "Normal left ventricular wall thickness.\n"
+            "Normal global wall motion.\n"
+            "Visual EF is 55-60%.\n"
+            "Doppler evidence of grade I (impaired) diastolic "
+            "dysfunction.\n"
+            "Structurally normal mitral valve.\n"
+            "Mild mitral regurgitation.\n"
+            "Structurally normal tricuspid valve.\n"
+            "Trace tricuspid regurgitation."))
+    ]) == ("11/2026- Echo: Doppler evidence of grade I (impaired) "
+           "diastolic dysfunction. Mild mitral regurgitation")
+    # a low calculated EF leads the findings
+    assert build_lab_summary([
+        echo(echo_report(
+            "Left ventricle cavity is dilated.\n"
+            "Global hypokinesis.\n"
+            "Visual EF is 40-45%.\n"
+            "Calculated EF 42%."))
+    ]) == ("11/2026- Echo: EF 42. Left ventricle cavity is dilated. "
+           "Global hypokinesis")
+    # a low visual range (no calculated EF) reports the range
+    assert build_lab_summary([
+        echo(echo_report(
+            "Normal global wall motion.\nVisual EF is 50-55%."))
+    ]) == "11/2026- Echo: EF 50-55"
+    # the abnormal statements (19110's report), the normal ones
+    # omitted
+    assert build_lab_summary([
+        echo(echo_report(
+            "Left ventricle cavity is normal in size.\n"
+            "Mild concentric hypertrophy of the left ventricle.\n"
+            "Normal global wall motion.\n"
+            "Visual EF is 60-65%.\n"
+            "Doppler evidence of grade I (impaired) diastolic "
+            "dysfunction.\n"
+            "Trileaflet aortic valve with no regurgitation.\n"
+            "Mild aortic valve leaflet calcification.\n"
+            "Mild mitral regurgitation.\n"
+            "Mild mitral valve leaflet thickening.\n"
+            "Structurally normal tricuspid valve.\n"
+            "Mild tricuspid regurgitation.\n"
+            "TR Peak Gradient is 23.8 mmHg. RVSP measures 29 mmHg.\n"
+            "The aortic root is mildly dilated."))
+    ]) == ("11/2026- Echo: Mild concentric hypertrophy of the left "
+           "ventricle. Doppler evidence of grade I (impaired) "
+           "diastolic dysfunction. Mild aortic valve leaflet "
+           "calcification. Mild mitral regurgitation. Mild mitral "
+           "valve leaflet thickening. Mild tricuspid regurgitation. "
+           "The aortic root is mildly dilated")
+    # a pending study's measurement pages (no `FINDINGS` /
+    # `CONCLUSIONS` section) produce nothing
+    assert build_lab_summary([
+        echo("MEASUREMENTS\nEF(Simp BP)           62 % (54-74)")
+    ]) == ""
+
+
+def test_echo_order_and_date():
+    # the echo token follows the x-ray token (rule 9g, after the
+    # x-ray of rule 9f and before the MRI of rule 9h and the CBC of
+    # rule 10)
+    assert build_lab_summary([
+        xray(xray_report("No apparent acute abnormality.")),
+        echo(echo_report(
+            "Left ventricle cavity is normal in size.\n"
+            "Normal global wall motion.\n"
+            "Visual EF is 60-65%.")),
+        mri(mri_report("1. No frank disc extrusion, central canal "
+                       "stenosis, or direct nerve root impact "
+                       "throughout the study.")),
+        cbc_quest(),
+    ]) == ("11/2026- CXR nl, Echo nl, MRI lumbar nl, RBC 5.4+(5.1)")
+    # per the newest row: an older abnormal echo must not override a
+    # newer normal one
+    assert build_lab_summary([
+        echo(echo_report("Normal global wall motion.\n"
+                         "Visual EF is 60-65%."),
+             result_date="2026-11-07"),
+        echo(echo_report("Calculated EF 42%.\nGlobal hypokinesis."),
+             result_date="2026-10-01"),
+    ]) == "11/2026- Echo nl"
+    # an echo row with no result is ignored, like the other imaging
+    # rows
+    assert build_lab_summary([
+        row("ECHO ECHOCARDIOGRAM", result_date="2026-11-07"),
+    ]) == ""
+
+
+# ----------------------------------------------------------------------
+# MRI
+# ----------------------------------------------------------------------
+
+def test_mri():
+    # an unremarkable exam is normal (44S267310's report): the `No`
+    # negative statements are not findings (the yellow notes' `MRI
+    # lumbar nml` shorthand)
+    assert build_lab_summary([
+        mri(mri_report("1. No frank disc extrusion, central canal "
+                       "stenosis, or direct nerve root impact "
+                       "throughout the study."))
+    ]) == "11/2026- MRI lumbar nl"
+    # the finding sentences are reported, the `without significant
+    # interval change` / `No ...` ones and the signature lines are
+    # not (5598850's report; the yellow notes' `MRI lumbar-` shorthand)
+    assert build_lab_summary([
+        mri(mri_report(
+            "1. Multilevel degenerative changes as described above, "
+            "without significant interval change compared to the "
+            "prior exam, including described foraminal stenosis\n"
+            "2. Foraminal stenosis at L3-S1.\n"
+            "3. No spinal canal stenosis or intervally new disc "
+            "herniation"))
+    ]) == "11/2026- MRI lumbar: Foraminal stenosis at L3-S1"
+    # the region label is from the order name, in the established
+    # imaging-label vocabulary: `brain` -> `head` (like a head CT),
+    # `abdomen` -> `abd` (the order's double space kept), `mr -`
+    # prefix labels like its `mri` equivalent
+    assert build_lab_summary([
+        mri(mri_report("1. No acute intracranial finding."),
+           name="MRI BRAIN W & W/O CONTRAST")
+    ]) == "11/2026- MRI head nl"
+    assert build_lab_summary([
+        mri(mri_report("1. Moderate hepatic steatosis."),
+           name="MRI ABDOMEN  W/CONTRAST")
+    ]) == "11/2026- MRI abd: Moderate hepatic steatosis"
+    assert build_lab_summary([
+        mri(mri_report("1. Large chronic full-thickness tear of the "
+                       "rotator cuff."),
+           name="MR - SHOULDER WITHOUT CONTRAST (LEFT)")
+    ]) == ("11/2026- MRI shoulder: Large chronic full-thickness tear "
+           "of the rotator cuff")
+    assert build_lab_summary([
+        mri(mri_report("1. Unremarkable."),
+           name="MRI 3T ABDOMEN W & W/O CONTRAST")
+    ]) == "11/2026- MRI abd nl"
+    # a `BI-RADS 1-2` breast report is normal, like a mammo
+    assert build_lab_summary([
+        mri(mri_report(
+            "1. No suspicious enhancement.\n\nBI-RADS 1 - NEGATIVE."),
+           name="MRI BREAST; BIL W 3D RECON")
+    ]) == "11/2026- MRI breast nl"
+    # a report without an `IMPRESSION` section produces nothing, like
+    # a CT
+    assert build_lab_summary([
+        mri("FINDINGS:\n\nThe liver is normal.")
+    ]) == ""
+
+
+def test_mri_order_and_date():
+    # the MRI token follows the echo token (rule 9h, after the echo of
+    # rule 9g and before the CBC of rule 10)
+    assert build_lab_summary([
+        echo(echo_report("Normal global wall motion.\n"
+                         "Visual EF is 60-65%.")),
+        mri(mri_report("1. No frank disc extrusion, central canal "
+                       "stenosis, or direct nerve root impact "
+                       "throughout the study.")),
+        cbc_quest(),
+    ]) == ("11/2026- Echo nl, MRI lumbar nl, RBC 5.4+(5.1)")
+    # per label the newest row wins: an older abnormal lumbar MRI must
+    # not override a newer normal one
+    assert build_lab_summary([
+        mri(mri_report("1. No spinal canal stenosis or disc herniation."),
+           result_date="2026-11-07"),
+        mri(mri_report("1. Foraminal stenosis at L3-S1."),
+           result_date="2026-10-01"),
+    ]) == "11/2026- MRI lumbar nl"
+    # a head row and a lumbar row report both regions, head first
+    assert build_lab_summary([
+        mri(mri_report("1. Foraminal stenosis at L3-S1."),
+             result_date="2026-11-05"),
+        mri(mri_report("1. No acute intracranial finding."),
+           name="MRI BRAIN W & W/O CONTRAST",
+           result_date="2026-11-07"),
+    ]) == ("11/2026- MRI head nl, MRI lumbar: Foraminal stenosis at "
+           "L3-S1")
+    # a report without a usable `IMPRESSION` does not stand in for
+    # the region's newest result, like a pending one
+    assert build_lab_summary([
+        mri("FINDINGS:\n\nThe liver is normal.",
+            result_date="2026-11-07"),
+        mri(mri_report("1. Foraminal stenosis at L3-S1."),
+            result_date="2026-10-01"),
+    ]) == "10/2026- MRI lumbar: Foraminal stenosis at L3-S1"
+    # an MRI row with no result is ignored, like the other imaging
+    # rows
+    assert build_lab_summary([
+        row("MRI LUMBAR SPINE W/O CONTRAST", result_date="2026-11-07"),
     ]) == ""
 
 

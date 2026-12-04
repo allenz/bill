@@ -160,6 +160,27 @@ Tokens are emitted in this fixed order and joined with `, `.
     a PDF image, no report notes -- and `breast us core needle biopsy`
     -- a US procedure, not a diagnostic region -- are deliberately
     untracked.)
+9g. **Echo**. A transthoracic-echocardiogram order (`echo ...`). The
+    report's `CONCLUSIONS` section (its condensed findings list; the
+    `FINDINGS` section when the report carries no `CONCLUSIONS`)
+    -- normal statements (a normal cavity / wall thickness / wall
+    motion / diastolic filling, a `trace` regurgitation, a normal
+    valve, the `TR Peak Gradient` / `RVSP` measurement lines, a
+    `Unable to assess ...` limitation) are omitted, and a normal
+    `EF` (calculated at or above 50, visual at or above 55) is not
+    reported. `Echo nl` when nothing is reported, else the abnormal
+    statements, an abnormal `EF {val}` first eg `Echo: EF 42. Global
+    hypokinesis`.
+9h. **MRI**. The region is from the order name in the established
+    imaging-label vocabulary: `brain` -> `head` and `abdomen` ->
+    `abd` (like the CT labels), `lumbar spine` -> `lumbar` (the
+    yellow notes' `MRI lumbar-` shorthand), else the first region
+    word. The report's `IMPRESSION` (or `CONCLUSION` /
+    `ASSESSMENT`) section; a report without such a section is
+    skipped, like a CT. A `BI-RADS 1-2` breast report is `MRI
+    breast nl`, like a mammo. `MRI {label} nl` when the impression
+    has no findings, else the finding sentences eg `MRI lumbar:
+    Foraminal stenosis at L3-S1`.
 10. **CBC**. Normal: omit. Abnormal: eg `RBC {val}({bound})`.
 10a. **MCV**. Normal: omit. Abnormal: `MCV {val}({bound})`.
 10b. **WBC / Hb / Plt (same CBC rows)**. Normal: omit.
@@ -406,6 +427,8 @@ from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from summary_ct import ct_label, ct_token, ct_findings
+from summary_echo import echo_token
+from summary_mri import mri_label, mri_findings, mri_token
 from summary_us import us_label, us_token, us_findings
 from summary_xray import xray_label, xray_findings, xray_token
 
@@ -3895,15 +3918,20 @@ def _lab_tokens(labs, keywords=None):
     # 9d) or None;
     # the newest row per CT region label's report notes (rule 9e);
     # the newest row per x-ray region label's report notes (rule 9f);
+    # the newest echo row's report notes (rule 9g, single like a
+    # mammo); the newest row per MRI region label's report notes
+    # (rule 9h);
     # `first` is the newest row that contributes to the summary (a row
-    # with result items, or a CAC / mammo / BMD / US / CT / x-ray row
-    # with report notes).
+    # with result items, or a CAC / mammo / BMD / US / CT / x-ray /
+    # echo / MRI row with report notes).
     ct_notes = None
     mammo_notes = None
     bmd_notes = None
     us_notes = {}
     ct_scan_notes = {}
     xray_notes = {}
+    echo_notes = None
+    mri_notes = {}
     first = None
     for row in labs:
         # the interface's `$` separator (kept in row and item names, the
@@ -3973,6 +4001,26 @@ def _lab_tokens(labs, keywords=None):
                         if first is None:
                             first = row
             continue
+        if re.match(r"^echo\b", name):
+            if echo_notes is None:
+                notes = _imaging_notes(row.get("result"))
+                if notes:
+                    echo_notes = notes
+                    if first is None:
+                        first = row
+            continue
+        if re.match(r"^(?:mri|mr)[\s\-;]+", name):
+            notes = _imaging_notes(row.get("result"))
+            if notes:
+                label = mri_label(name)
+                if label not in mri_notes:
+                    # skip a report without an `IMPRESSION` section,
+                    # like a CT
+                    if mri_findings(notes)[1]:
+                        mri_notes[label] = notes
+                        if first is None:
+                            first = row
+            continue
         items = _parse_items(row.get("result"))
         if items is not None:
             rows.append((row, items))
@@ -3980,7 +4028,8 @@ def _lab_tokens(labs, keywords=None):
                 first = row
     if (not rows and ct_notes is None and mammo_notes is None
             and bmd_notes is None and not us_notes
-            and not ct_scan_notes and not xray_notes):
+            and not ct_scan_notes and not xray_notes
+            and echo_notes is None and not mri_notes):
         return [], ""
 
     # The newest (first) row per category.
@@ -4131,6 +4180,20 @@ def _lab_tokens(labs, keywords=None):
         for label in xray_notes:
             if label not in xray_label_order:
                 add(xray_token(xray_notes[label], label))
+    if echo_notes is not None:
+        add(echo_token(echo_notes))
+    if mri_notes:
+        mri_label_order = (
+            "head", "lumbar", "abd/pelvic", "abd", "breast", "shoulder",
+            "cervical", "thoracic", "knee", "wrist", "hip", "femur",
+            "foot", "hand", "ankle", "liver", "spine",
+        )
+        for label in mri_label_order:
+            if label in mri_notes:
+                add(mri_token(mri_notes[label], label))
+        for label in mri_notes:
+            if label not in mri_label_order:
+                add(mri_token(mri_notes[label], label))
     if "cbc" in latest:
         add(_named_item_token(latest["cbc"], ["red blood cell count", "rbc"], "RBC", _round1))
         add(_cbc_mcv_token(latest["cbc"]))

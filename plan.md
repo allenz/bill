@@ -1,5 +1,16 @@
 # Plan: track the remaining imaging modalities in the lab summary
 
+**Status (2026-12-03): complete.** All three modalities are implemented,
+tested (`lab_summary_test.py`, 126 tests green) and verified against the
+DB (x-ray: 101/111 patients tokenized, 0 leaks; echo: 25/25; MRI:
+12/12). `summary_xray.py` (rule 9f) committed first; `summary_echo.py`
+(rule 9g) and `summary_mri.py` (rule 9h) with it. The edge cases
+decided: `cardiovascular report` and `breast us core needle biopsy`
+stay untracked (documented at the x-ray dispatch in `lab_summary.py`);
+`scoliosis` stays an untracked one-off (it matches no x-ray/`cr -`
+prefix). No reference-patient golden strings changed (no reference
+patient had an x-ray/echo/MRI row).
+
 Handoff for the next agent. All investigation is done; this plan states the
 findings, the design, and the acceptance criteria. Do **not** re-audit the
 database for *what* is missing — the inventory below is complete as of
